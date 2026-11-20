@@ -351,31 +351,61 @@ def _write_log(location, spec, features=()):
     (log / "00000000000000000000.json").write_text("\n".join(json.dumps(a) for a in actions) + "\n")
 
 
-@pytest.mark.parametrize("with_log", [True, False], ids=["with_log", "without_log"])
-def test_interval_column_is_refused(with_log, tmp_path):
-    """Every read of a table with an interval column is refused, naming the column, time travel
-    included. With a log the resolved schema would not even show it: the kernel drops interval fields
-    without an error, and the read would return the table minus the column."""
-    spec = [_col("id", _INT), _col("v", _INTERVAL)]
-    if with_log:
-        _write_log(tmp_path, spec)
+def test_interval_column_reads_through_the_log(tmp_path):
+    """With a log, an interval column binds to the resolved schema, which types it as the report does, so
+    the read neither warns nor refuses. test_interval_types.py reads values."""
+    spec = [_col("id", _INT), _col("v", _INTERVAL), _col("s", _struct(gap=_INTERVAL))]
+    _write_log(tmp_path, spec)
     with _catalog(_columns(spec), tmp_path, "intervals") as mock:
+        result, stdout = run(
+            mock,
+            "SELECT column_types FROM (SHOW ALL TABLES) WHERE name = 'intervals';"
+            "SELECT count(*), 'rows' FROM unity.plain.intervals;"
+            "SELECT count(*), 'at' FROM unity.plain.intervals AT (VERSION => 0);",
+        )
+
+    combined = stdout + result.stderr
+    assert result.returncode == 0, combined
+    assert "[INTEGER, INTERVAL_DAY_TIME, 'STRUCT(gap INTERVAL_DAY_TIME)']" in stdout, combined
+    assert "0|rows" in stdout and "0|at" in stdout, combined
+    assert "schema.Resolve" not in stdout, combined
+
+
+_NO_LOG_REASON = {
+    "without_log": "interval columns are read through the table's Delta log, and there is none at",
+    "not_delta": "interval columns are read only from a Delta table, and its format is 'PARQUET'",
+}
+
+
+@pytest.mark.parametrize("json_only", [False, True], ids=["type_text", "type_json_only"])
+@pytest.mark.parametrize("source", sorted(_NO_LOG_REASON))
+def test_interval_column_without_a_log_is_refused(source, json_only, tmp_path):
+    """The reported schema types the interval kinds, but only duckdb-delta's read of the log decodes the stored
+    months or micros, so where the report would stand in for the log the read is refused, naming the column,
+    nested ones included, and why there is no log. The listing still types the column. An interval named in
+    type_json alone is refused the same way."""
+    spec = [_col("id", _INT), _col("s", _struct(gap=_INTERVAL))]
+    columns = _columns(spec)
+    if json_only:
+        columns[1]["type_text"] = "struct<gap:interval>"
+    table = delta_table("intervals", tmp_path, columns, schema=_SCHEMA)
+    if source == "not_delta":
+        table["data_source_format"] = "PARQUET"
+    with MockUnityCatalog([table]) as mock:
         listed, listed_out = run(mock, "SELECT column_types FROM (SHOW ALL TABLES) WHERE name = 'intervals';")
         reads = [
-            run(mock, sql)
-            for sql in (
-                "SELECT * FROM unity.plain.intervals;",
-                "SELECT id FROM unity.plain.intervals;",
-                "SELECT id FROM unity.plain.intervals AT (VERSION => 0);",
-            )
+            run(mock, sql) for sql in ("SELECT * FROM unity.plain.intervals;", "SELECT id FROM unity.plain.intervals;")
         ]
 
     assert listed.returncode == 0, listed_out + listed.stderr
-    assert "[INTEGER, UNKNOWN]" in listed_out, listed_out
+    assert "[INTEGER, 'STRUCT(gap INTERVAL_DAY_TIME)']" in listed_out, listed_out
     for read, read_out in reads:
         combined = read_out + read.stderr
         assert read.returncode != 0, combined
-        assert f"interval column 'v', which Unity Catalog reports as '{_INTERVAL.text}'" in read.stderr, combined
+        assert (
+            f"interval column 's', which Unity Catalog reports as '{columns[1]['type_text']}'" in read.stderr
+        ), combined
+        assert _NO_LOG_REASON[source] in read.stderr, combined
 
 
 def test_variant_types_agree_with_the_log(tmp_path):

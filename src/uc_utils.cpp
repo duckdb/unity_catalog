@@ -258,6 +258,52 @@ bool UCUtils::PathIsInside(const string &directory, const string &path) {
 	return inner.size() > prefix.size() && StringUtil::StartsWith(inner, prefix);
 }
 
+// Spark's two interval types, each with a start and an optional end field: year-month (`year`, `month`) and
+// day-time (`day`, `hour`, `minute`, `second`). The Delta protocol defines neither; Databricks creates them with a
+// plain CREATE TABLE, open-source Spark only with spark.databricks.delta.schema.typeCheck.enabled=false. duckdb-delta
+// reads them as INTERVAL under an alias that keeps the kind apart (its DeltaInterval), and registers the casts and
+// operators for the alias; the names here must match its YEAR_MONTH_NAME / DAY_TIME_NAME.
+static constexpr const char *DELTA_INTERVAL_YEAR_MONTH = "INTERVAL_YEAR_MONTH";
+static constexpr const char *DELTA_INTERVAL_DAY_TIME = "INTERVAL_DAY_TIME";
+
+//! The type a Spark interval type name reads as through duckdb-delta, or INVALID for any other name
+static LogicalType IntervalFromDeltaName(const string &name) {
+	static const char *const YEAR_MONTH[] = {"year", "month"};
+	static const char *const DAY_TIME[] = {"day", "hour", "minute", "second"};
+	if (!StringUtil::StartsWith(name, "interval ")) {
+		return LogicalType::INVALID;
+	}
+	auto fields = name.substr(9);
+	string start = fields;
+	string end = fields;
+	auto to = fields.find(" to ");
+	if (to != string::npos) {
+		start = fields.substr(0, to);
+		end = fields.substr(to + 4);
+	}
+	auto index_of = [](const string &field, const char *const *units, idx_t count) -> int64_t {
+		for (idx_t i = 0; i < count; i++) {
+			if (field == units[i]) {
+				return static_cast<int64_t>(i);
+			}
+		}
+		return -1;
+	};
+	// `interval month to year` names no type; neither does a start equal to its end, spelled out
+	auto valid = [&](const char *const *units, idx_t count) {
+		auto from = index_of(start, units, count);
+		auto until = index_of(end, units, count);
+		return from >= 0 && until >= 0 && (to == string::npos ? from == until : from < until);
+	};
+	if (valid(YEAR_MONTH, 2)) {
+		return LogicalType(LogicalTypeId::INTERVAL).WithAlias(DELTA_INTERVAL_YEAR_MONTH);
+	}
+	if (valid(DAY_TIME, 4)) {
+		return LogicalType(LogicalTypeId::INTERVAL).WithAlias(DELTA_INTERVAL_DAY_TIME);
+	}
+	return LogicalType::INVALID;
+}
+
 string UCUtils::TypeToString(const LogicalType &input) {
 	switch (input.id()) {
 	case LogicalType::VARCHAR:
@@ -310,6 +356,10 @@ yyjson_val *ObjectField(yyjson_val *obj, const char *field) {
 
 // Delta's primitive names, not the SQL text spellings TypeToLogicalType takes.
 LogicalType PrimitiveFromDeltaName(const string &name) {
+	auto interval = IntervalFromDeltaName(name);
+	if (interval.id() != LogicalTypeId::INVALID) {
+		return interval;
+	}
 	if (name == "string") {
 		return LogicalType::VARCHAR;
 	} else if (name == "long") {
@@ -468,6 +518,11 @@ LogicalType UCUtils::TypeToLogicalType(const string &type_text) {
 		return LogicalType::DATE;
 	} else if (type_text == "void") {
 		return LogicalType::SQLNULL; // TODO: This seems to be the closest match
+	} else if (type_text.find("interval ") == 0) {
+		auto interval = IntervalFromDeltaName(type_text);
+		if (interval.id() != LogicalTypeId::INVALID) {
+			return interval;
+		}
 	} else if (type_text.find("decimal(") == 0) {
 		size_t spec_end = type_text.find(')');
 		if (spec_end != string::npos) {

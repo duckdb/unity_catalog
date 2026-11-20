@@ -66,8 +66,6 @@ public:
 	// from InternalDetach). commit_state moved to a MutexProtected member below.
 	void MarkDirty(const lock_guard<mutex> &_attach_lock);
 
-	void ThrowIfUnreadableColumns() const;
-	void ThrowIfIntervalColumns() const;
 	void ThrowNoDeltaTable() const;
 
 private:
@@ -75,6 +73,10 @@ private:
 	bool HasDeltaFeature(const string &feature) const;
 	//! location holds no Delta table -> null; other failures throw
 	unique_ptr<CatalogEntry> EntryFromDeltaLog(ClientContext &context, const EntryLookupInfo &lookup_info);
+	void ThrowIfUnreadableColumns() const;
+	//! Refuses a read that would bind to the reported schema while it cannot stand in for the log: a column of a type
+	//! this build cannot read, or an interval column
+	void ThrowIfReportCannotStandIn() const;
 	string EntryKey(optional_ptr<BoundAtClause> at = nullptr) const;
 	string AttachedCatalogName() const;
 	// Copies outstanding staged commits to _delta_log/ (file I/O, NOT under commit_state's lock).
@@ -111,6 +113,8 @@ public:
 
 	// Columns of `reported` marked UNKNOWN since we cannot handle them; used for error text.
 	vector<pair<string, string>> unreadable_columns;
+	// Columns of `reported` that hold an interval, at any depth, as (name, type_text).
+	vector<pair<string, string>> interval_columns;
 };
 
 //! An EXTERNAL create on its way to UC: where its version 0 goes, and what undoing it must know
