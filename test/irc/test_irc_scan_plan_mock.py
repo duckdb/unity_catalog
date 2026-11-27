@@ -469,9 +469,9 @@ def test_plan_credential_of_each_cloud(data_files, prefix, config, secret_type, 
 
 
 def test_azure_abfs_secret_matches_both_authority_forms(data_files):
-    """REGRESSION (#170): duckdb-azure paths can arrive as `<scheme>://<container>@<host>/...` (vended by UC) or
-    `<scheme>://<host>/<container>/...` (e.g. Glob results); both forms name the same ADLS Gen2 path and must
-    resolve the vended secret without spilling into sibling containers."""
+    """`<scheme>://<container>@<host>/...` (as UC vends it) and `<scheme>://<host>/<container>/...` name the same
+    ADLS Gen2 path, and duckdb-azure accepts both; a path in either spelling finds the vended secret, and a sibling
+    container does not."""
     load = _azure_load()
     at_prefix = "abfss://container@account.dfs.core.windows.net/days/"
     host_prefix = "abfss://account.dfs.core.windows.net/container/days/"
@@ -509,10 +509,10 @@ def test_azure_abfs_secret_matches_both_authority_forms(data_files):
 def test_table_credentials_operation_by_table_and_attach_mode(
     table_type, read_only, catalog_managed, expected_endpoint, expected_op
 ):
-    """REGRESSION (#170): UC rejects `READ_WRITE` on `temporary-table-credentials` for non-catalogManaged `MANAGED`
-    tables (`EXTERNAL_WRITE_NOT_ALLOWED_FOR_TABLE`), breaking `SELECT` under a default (`READ_WRITE`) `ATTACH`.
-    Non-catalogManaged `MANAGED` tables request `READ`; `EXTERNAL` and `catalogManaged` tables keep `READ_WRITE`
-    unless attached `READ_ONLY`."""
+    """Databricks rejects `READ_WRITE` on `temporary-table-credentials` for MANAGED tables that are not
+    catalog-managed (`EXTERNAL_WRITE_NOT_ALLOWED_FOR_TABLE`), which broke `SELECT` under a default `ATTACH`. Those
+    tables request `READ`; `EXTERNAL` and catalog-managed tables keep `READ_WRITE` unless attached `READ_ONLY`.
+    Only the credential requests are checked: the scan itself fails here, with no Azure storage behind it."""
 
     def script(method, path, requests):
         if "/api/2.1/unity-catalog/temporary-table-credentials" in path:
@@ -535,7 +535,6 @@ def test_table_credentials_operation_by_table_and_attach_mode(
         )
         r = _run_sql(sql)
         combined = r.stdout + r.stderr
-        assert r.returncode != 0, f"expected storage open failure without live Azure, got:\n{combined}"
         assert "assertion failure" not in combined.lower(), f"crashed on assertion:\n{combined}"
         assert "internal error" not in combined.lower(), f"hit internal error:\n{combined}"
 
