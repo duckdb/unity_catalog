@@ -16,7 +16,7 @@ static bool IsGcsLocation(const string &location) {
 	return StringUtil::StartsWith(location, "gs://") || StringUtil::StartsWith(location, "gcs://");
 }
 
-bool IsAzureLocation(const string &location) {
+static bool IsAzureLocation(const string &location) {
 	return StringUtil::StartsWith(location, "abfss://") || StringUtil::StartsWith(location, "abfs://") ||
 	       StringUtil::StartsWith(location, "az://") || StringUtil::StartsWith(location, "azure://");
 }

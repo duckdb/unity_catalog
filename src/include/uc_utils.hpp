@@ -24,9 +24,6 @@ struct UCType {
 	vector<UCType> children;
 };
 
-//! Whether `location` has one of the Azure storage schemes (`abfss://`, `abfs://`, `az://`, `azure://`)
-bool IsAzureLocation(const string &location);
-
 //! The scopes a vended secret carries for `location`: `location` itself, plus the alternate ABFS authority spelling
 //! (`<scheme>://<host>/<container>/...` vs `<scheme>://<container>@<host>/...`) when `location` is an `abfs://` or
 //! `abfss://` URL naming both a container and a dotted host, so lookups under either spelling match

@@ -40,8 +40,9 @@ struct UCCommitState {
 	optional_idx backfilled_version; // highest version copied; invalid until the first backfill
 };
 
-//! Copy one staged Delta commit `src` into `_delta_log/` at `dst`; false when `dst` already holds a backfilled
-//! commit, throws on I/O or authentication errors (declared here for server-free unit coverage)
+//! Copy the staged Delta commit `src` to `dst` in `_delta_log/` with an exclusive create. True when it copied, false
+//! when `dst` already holds exactly that commit; throws otherwise, including when `dst` exists with other content,
+//! so the caller does not count the version as backfilled
 bool CopyStagedCommitToDeltaLog(ClientContext &context, const string &src, const string &dst);
 
 class TableInformation {
