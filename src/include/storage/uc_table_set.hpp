@@ -40,6 +40,11 @@ struct UCCommitState {
 	optional_idx backfilled_version; // highest version copied; invalid until the first backfill
 };
 
+//! Copy the staged Delta commit `src` to `dst` in `_delta_log/` with an exclusive create. True when it copied, false
+//! when `dst` already holds exactly that commit; throws otherwise, including when `dst` exists with other content,
+//! so the caller does not count the version as backfilled
+bool CopyStagedCommitToDeltaLog(ClientContext &context, const string &src, const string &dst);
+
 class TableInformation {
 public:
 	TableInformation(UnityCatalog &catalog, UCSchemaEntry &schema) : catalog(catalog), schema(schema) {
