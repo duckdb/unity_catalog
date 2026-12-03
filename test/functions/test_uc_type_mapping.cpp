@@ -81,6 +81,58 @@ TEST_CASE("uc types: variant nested in every container", "[uc][types]") {
 	CHECK(Map("struct<vs:array<variant>>") == LogicalType::STRUCT({{"vs", LogicalType::LIST(LogicalType::VARIANT())}}));
 }
 
+// Spark's interval names read as the two kinds duckdb-delta reads them as: INTERVAL under an alias.
+static const LogicalType YEAR_MONTH = LogicalType(LogicalTypeId::INTERVAL).WithAlias("INTERVAL_YEAR_MONTH");
+static const LogicalType DAY_TIME = LogicalType(LogicalTypeId::INTERVAL).WithAlias("INTERVAL_DAY_TIME");
+
+static LogicalType MapJson(const string &delta_type) {
+	return UCUtils::TypeFromJson("{\"name\":\"c\",\"type\":" + delta_type + ",\"nullable\":true,\"metadata\":{}}");
+}
+
+TEST_CASE("uc types: every Spark interval name maps to its kind", "[uc][types]") {
+	for (auto name : {"interval year", "interval month", "interval year to month"}) {
+		INFO(name);
+		// == compares the alias too, so a plain INTERVAL or the other kind fails
+		CHECK(Map(name) == YEAR_MONTH);
+		CHECK(MapJson(string("\"") + name + "\"") == YEAR_MONTH);
+	}
+	for (auto name : {"interval day", "interval day to hour", "interval day to minute", "interval day to second",
+	                  "interval hour", "interval hour to minute", "interval hour to second", "interval minute",
+	                  "interval minute to second", "interval second"}) {
+		INFO(name);
+		CHECK(Map(name) == DAY_TIME);
+		CHECK(MapJson(string("\"") + name + "\"") == DAY_TIME);
+	}
+}
+
+TEST_CASE("uc types: intervals nested in every container", "[uc][types]") {
+	CHECK(Map("array<interval year to month>") == LogicalType::LIST(YEAR_MONTH));
+	CHECK(Map("map<string,interval day to second>") == LogicalType::MAP(LogicalType::VARCHAR, DAY_TIME));
+	CHECK(Map("struct<n:interval year to month,gap:interval day to second>") ==
+	      LogicalType::STRUCT({{"n", YEAR_MONTH}, {"gap", DAY_TIME}}));
+	CHECK(MapJson(R"({"type":"array","elementType":"interval year to month","containsNull":true})") ==
+	      LogicalType::LIST(YEAR_MONTH));
+	CHECK(
+	    MapJson(R"({"type":"map","keyType":"string","valueType":"interval day to second","valueContainsNull":true})") ==
+	    LogicalType::MAP(LogicalType::VARCHAR, DAY_TIME));
+	CHECK(MapJson(R"({"type":"struct","fields":[)"
+	              R"({"name":"n","type":"interval year to month","nullable":true,"metadata":{}},)"
+	              R"({"name":"gap","type":"interval day to second","nullable":true,"metadata":{}}]})") ==
+	      LogicalType::STRUCT({{"n", YEAR_MONTH}, {"gap", DAY_TIME}}));
+	CHECK(Map("interval day") != YEAR_MONTH);
+	CHECK(Map("interval day") != LogicalType::INTERVAL);
+}
+
+TEST_CASE("uc types: an interval name Spark cannot write throws", "[uc][types]") {
+	for (auto name :
+	     {"interval", "interval ", "interval year to second", "interval month to year", "interval second to day",
+	      "interval day to day", "interval days", "interval year to", "interval week"}) {
+		INFO(name);
+		CHECK_THROWS_AS(Map(name), NotImplementedException);
+		CHECK_THROWS_AS(MapJson(string("\"") + name + "\""), NotImplementedException);
+	}
+}
+
 TEST_CASE("uc types: unmapped or malformed type text throws", "[uc][types]") {
 	CHECK_THROWS_AS(Map(""), NotImplementedException);
 	CHECK_THROWS_AS(Map("interval"), NotImplementedException);

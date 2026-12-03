@@ -130,5 +130,7 @@ def delta_log_columns(location):
     for field in schema["fields"]:
         type_text = _type_text(field["type"])
         type_name = {"bigint": "LONG"}.get(type_text, type_text.split("<")[0].upper())
+        if type_text.startswith("interval "):  # `interval year to month` and every other sub-kind
+            type_name = "INTERVAL"
         columns.append((field["name"], type_text, type_name, json.dumps(field)))
     return columns

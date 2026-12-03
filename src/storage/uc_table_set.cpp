@@ -32,6 +32,7 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/types/uuid.hpp"
+#include "duckdb/common/type_visitor.hpp"
 #include "duckdb/planner/expression_binder/table_function_binder.hpp"
 #include "duckdb/planner/binder.hpp"
 #include "duckdb/execution/expression_executor.hpp"
@@ -137,15 +138,12 @@ unique_ptr<CatalogEntry> TableInformation::EntryFromDeltaLog(ClientContext &cont
 }
 
 optional_ptr<CatalogEntry> TableInformation::GetVersion(ClientContext &context, const EntryLookupInfo &lookup_info) {
-	// The kernel drops interval fields from the log's schema without an error, so the report is the only
-	// place they show: refuse ahead of both branches and the per-transaction cache.
-	ThrowIfIntervalColumns();
 	auto at = lookup_info.GetAtClause();
 	if (!at) {
 		// Neither ScanPlan/non-delta has a log to resolve against, return reported a la UCTableEntry::GetScanFunction.
 		if (reported &&
 		    ((ScanPlanCanRead() && catalog.ShouldTryScanPlan()) || table_data->data_source_format != "DELTA")) {
-			ThrowIfUnreadableColumns();
+			ThrowIfReportCannotStandIn();
 			return reported.get();
 		}
 
@@ -166,7 +164,7 @@ optional_ptr<CatalogEntry> TableInformation::GetVersion(ClientContext &context, 
 			if (!reported) {
 				ThrowNoDeltaTable();
 			}
-			ThrowIfUnreadableColumns();
+			ThrowIfReportCannotStandIn();
 			UC_LOG_WARNING(context, "schema.Resolve %s: no schema in the Delta log; using the catalog's report",
 			               table_data->name);
 			return reported.get();
@@ -208,9 +206,9 @@ void TableInformation::ThrowIfUnreadableColumns() const {
 	                              column.second);
 }
 
-// Delta keeps year-month and day-time intervals apart, as a count of months or of microseconds; DuckDB's
-// INTERVAL mixes months, days and micros and compares a month as 30 days, so neither maps without changing
-// meaning. Searching the type text also catches a nested field, e.g. `struct<gap:interval day to second>`.
+// Delta stores a year-month interval as INT32 months and a day-time one as INT64 micros. The reported schema types
+// both kinds, but only duckdb-delta's read of the log decodes them, so the report cannot stand in for the log.
+// Searching the type text also catches a nested field, e.g. `struct<gap:interval day to second>`.
 static bool TypeTextHasInterval(const string &type_text) {
 	static const char *const UNITS[] = {"year", "month", "day", "hour", "minute", "second"};
 	auto text = StringUtil::Lower(type_text);
@@ -225,14 +223,29 @@ static bool TypeTextHasInterval(const string &type_text) {
 	return false;
 }
 
-void TableInformation::ThrowIfIntervalColumns() const {
-	for (auto &column : table_data->columns) {
-		if (TypeTextHasInterval(column.type_text)) {
-			throw NotImplementedException("Table '%s' has interval column '%s', which Unity Catalog reports as "
-			                              "'%s'; Delta interval semantics differ from DuckDB's INTERVAL",
-			                              table_data->name, column.name, column.type_text);
-		}
+//! Whether a reported column holds an interval, at any depth: in the type it binds to (type_json first) or in its
+//! type text, so that neither spelling alone can carry an interval past the checks
+static bool ColumnHasInterval(const UCAPIColumnDefinition &column, const LogicalType &type) {
+	return TypeVisitor::Contains(type, LogicalTypeId::INTERVAL) || TypeTextHasInterval(column.type_text);
+}
+
+void TableInformation::ThrowIfReportCannotStandIn() const {
+	ThrowIfUnreadableColumns();
+	if (interval_columns.empty()) {
+		return;
 	}
+	auto &column = interval_columns.front();
+	// The callers reach here for a non-Delta table, or for a Delta table with no log: ScanPlanCanRead keeps Delta
+	// tables with interval columns off the planned scan, the one other path that binds to the report.
+	if (table_data->data_source_format != "DELTA") {
+		throw NotImplementedException("Table '%s' has interval column '%s', which Unity Catalog reports as '%s'; "
+		                              "interval columns are read only from a Delta table, and its format is '%s'",
+		                              table_data->name, column.first, column.second, table_data->data_source_format);
+	}
+	throw NotImplementedException("Table '%s' has interval column '%s', which Unity Catalog reports as '%s'; "
+	                              "interval columns are read through the table's Delta log, and there is none at "
+	                              "'%s' yet",
+	                              table_data->name, column.first, column.second, table_data->storage_location);
 }
 
 void TableInformation::ThrowNoDeltaTable() const {
@@ -440,6 +453,10 @@ bool TableInformation::ScanPlanCanRead() const {
 			return false;
 		}
 	}
+	// A planned scan is a parquet scan against the reported schema (see TypeTextHasInterval)
+	if (!interval_columns.empty()) {
+		return false;
+	}
 	auto mode = table_data->properties.find("delta.columnMapping.mode");
 	return mode == table_data->properties.end() || mode->second == "none";
 }
@@ -583,6 +600,7 @@ void UCTableSet::LoadEntries(ClientContext &context, const lock_guard<mutex> &_e
 		D_ASSERT(schema.name == table.schema_name);
 		CreateTableInfo info;
 		vector<pair<string, string>> unreadable;
+		vector<pair<string, string>> intervals;
 		// `position` is the API's ordering contract; the response's array order says nothing. Stable,
 		// so columns sharing a position (or carrying none) keep their listed order.
 		std::stable_sort(table.columns.begin(), table.columns.end(),
@@ -590,7 +608,11 @@ void UCTableSet::LoadEntries(ClientContext &context, const lock_guard<mutex> &_e
 			                 return left.position < right.position;
 		                 });
 		for (auto &col : table.columns) {
-			info.columns.AddColumn(CreateColumnDefinition(context, col, unreadable));
+			auto column = CreateColumnDefinition(context, col, unreadable);
+			if (ColumnHasInterval(col, column.GetType())) {
+				intervals.emplace_back(col.name, col.type_text);
+			}
+			info.columns.AddColumn(std::move(column));
 		}
 
 		lock_guard<mutex> l(entry_lock);
@@ -612,6 +634,7 @@ void UCTableSet::LoadEntries(ClientContext &context, const lock_guard<mutex> &_e
 		table_info.table_data = make_uniq<UCAPITable>(table);
 		table_info.reported = std::move(table_entry);
 		table_info.unreadable_columns = std::move(unreadable);
+		table_info.interval_columns = std::move(intervals);
 	}
 }
 
