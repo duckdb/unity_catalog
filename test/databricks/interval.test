@@ -1,0 +1,161 @@
+# name: test/databricks/interval.test
+# description: read Spark-written interval columns from Databricks Unity Catalog as duckdb-delta's INTERVAL_YEAR_MONTH / INTERVAL_DAY_TIME -- the listing (Databricks' spelling of the types), values, the kind rules and the scan-plan attach. The mock twin is test/functions/test_interval_types.py.
+# group: [databricks]
+
+#
+# Table (test/databricks/data/id_interval.sql): id INT; ym, y year-month; dt, h day-time; s a struct
+# of both kinds; l a list of year-month; m a map to day-time. 3 rows, row 3 all NULL.
+#
+
+require parquet
+
+require unity_catalog
+
+require delta
+
+require httpfs
+
+require-env DATABRICKS_TOKEN
+
+require-env DATABRICKS_ENDPOINT
+
+require-env DATABRICKS_REGION
+
+require-env CATALOG
+
+require-env SCHEMA
+
+statement ok
+CREATE SECRET (
+    TYPE unity_catalog,
+    TOKEN '{DATABRICKS_TOKEN}',
+    ENDPOINT '{DATABRICKS_ENDPOINT}',
+    AWS_REGION '{DATABRICKS_REGION}'
+);
+
+statement ok
+ATTACH '{CATALOG}' AS unity (TYPE unity_catalog, READ_ONLY, DEFAULT_SCHEMA '{SCHEMA}');
+
+statement ok
+CALL enable_logging(level => 'warning', storage => 'memory');
+
+# -----------------------------------------------------------------------------
+# Column types
+#
+
+# The listing answers from what Databricks reports, without reading the log: a column lists as
+# UNKNOWN if the type maps do not know Databricks' spelling.
+query II
+SELECT unnest(column_names), unnest(column_types) FROM (SHOW ALL TABLES)
+WHERE database = 'unity' AND schema = '{SCHEMA}' AND name = 'id_interval';
+----
+id	INTEGER
+ym	INTERVAL_YEAR_MONTH
+y	INTERVAL_YEAR_MONTH
+dt	INTERVAL_DAY_TIME
+h	INTERVAL_DAY_TIME
+s	STRUCT(n INTERVAL_YEAR_MONTH, gap INTERVAL_DAY_TIME)
+l	INTERVAL_YEAR_MONTH[]
+m	MAP(VARCHAR, INTERVAL_DAY_TIME)
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE unity.{SCHEMA}.id_interval);
+----
+id	INTEGER
+ym	INTERVAL_YEAR_MONTH
+y	INTERVAL_YEAR_MONTH
+dt	INTERVAL_DAY_TIME
+h	INTERVAL_DAY_TIME
+s	STRUCT(n INTERVAL_YEAR_MONTH, gap INTERVAL_DAY_TIME)
+l	INTERVAL_YEAR_MONTH[]
+m	MAP(VARCHAR, INTERVAL_DAY_TIME)
+
+# The report and the log agree, so no read warns that they diverge. (Only schema.Resolve: SHOW ALL
+# TABLES loads every schema of the catalog, and an unmapped column there logs schema.Describe.)
+query I
+SELECT count(*) FROM duckdb_logs() WHERE message LIKE 'schema.Resolve%';
+----
+0
+
+# -----------------------------------------------------------------------------
+# Values
+#
+# A year-month value is months only, a day-time value micros only (3 days 04:05:06.789123 prints
+# as 76:05:06.789123).
+
+query IIIII
+SELECT id, ym, y, dt, h FROM unity.{SCHEMA}.id_interval ORDER BY id;
+----
+1	1 year 2 months	2 years	76:05:06.789123	25:00:00
+2	-1 month	-1 year	-00:00:00.000001	-01:00:00
+3	NULL	NULL	NULL	NULL
+
+query IIIII
+SELECT id, s.n, s.gap, l[1], m['a'] FROM unity.{SCHEMA}.id_interval ORDER BY id;
+----
+1	1 month	24:00:00	1 month	36:00:00
+2	-1 year	NULL	NULL	NULL
+3	NULL	NULL	NULL	NULL
+
+query II
+SELECT id, len(l) FROM unity.{SCHEMA}.id_interval ORDER BY id;
+----
+1	2
+2	0
+3	NULL
+
+# -----------------------------------------------------------------------------
+# The kinds stay apart; a cast to INTERVAL opts into DuckDB's rules
+#
+
+query I
+SELECT list(id ORDER BY id) FROM unity.{SCHEMA}.id_interval WHERE ym > INTERVAL '1 month';
+----
+[1]
+
+statement error
+SELECT id FROM unity.{SCHEMA}.id_interval WHERE ym = INTERVAL '30 days';
+----
+a Delta year-month interval holds whole months only
+
+statement error
+SELECT ym + dt FROM unity.{SCHEMA}.id_interval;
+----
+Delta keeps year-month and day-time intervals apart
+
+query I
+SELECT list(id ORDER BY id) FROM unity.{SCHEMA}.id_interval WHERE h::INTERVAL = INTERVAL '25 hours';
+----
+[1]
+
+# -----------------------------------------------------------------------------
+# Scan-plan attach
+#
+# A planned scan is a parquet scan against the reported schema, which cannot decode the stored
+# months and micros, so a table with an interval column reads its log instead. Asserted as the
+# absence of a plan attempt as well as by the rows: a /plan that fails falls back to the log for
+# the same query and returns the same rows.
+#
+
+statement ok
+DETACH unity;
+
+statement ok
+ATTACH '{CATALOG}' AS unity_plan (TYPE unity_catalog, READ_ONLY, DEFAULT_SCHEMA '{SCHEMA}', USE_IRC_SCAN_PLAN true);
+
+statement ok
+CALL enable_logging(level => 'debug', storage => 'memory');
+
+statement ok
+CALL truncate_duckdb_logs();
+
+query III
+SELECT id, ym, s.gap FROM unity_plan.{SCHEMA}.id_interval WHERE id <= 2 ORDER BY id;
+----
+1	1 year 2 months	24:00:00
+2	-1 month	NULL
+
+query I
+SELECT count(*) FROM duckdb_logs() WHERE message LIKE 'api-irc.%';
+----
+0
