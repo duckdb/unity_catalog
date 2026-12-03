@@ -109,7 +109,7 @@ def main():
     p.add_argument("--catalog", default="duckdb_testing", help="catalog tpch.test attaches")
     p.add_argument(
         "--bucket",
-        default=os.environ.get("DATABRICKS_S3_BUCKET", "ducklabs-uc-testing-rw"),
+        default=os.environ.get("DATABRICKS_S3_BUCKET", "ducklabs-uc-test-rw"),
         help="bucket for the tables' LOCATION (ignored with --managed)",
     )
     p.add_argument("--managed", action="store_true", help="UC-managed tables, no LOCATION")
