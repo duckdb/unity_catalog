@@ -852,8 +852,7 @@ static void RegisterTable(ClientContext &context, UnityCatalog &uc_catalog, cons
 static string ExternalLocation(ClientContext &context, const ParsedExpression &option) {
 	auto binder = Binder::CreateBinder(context);
 	TableFunctionBinder option_binder(*binder, context, "CREATE TABLE", "Table option");
-	auto copy = option.Copy();
-	auto bound = option_binder.Bind(copy);
+	auto bound = option_binder.Bind(option);
 	auto value = ExpressionExecutor::EvaluateScalar(context, *bound, true);
 	if (value.IsNull()) {
 		throw BinderException("NULL is not a valid CREATE TABLE location");
