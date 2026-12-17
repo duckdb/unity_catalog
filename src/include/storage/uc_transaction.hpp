@@ -9,6 +9,7 @@
 #pragma once
 
 #include "duckdb/catalog/catalog_entry.hpp"
+#include "duckdb/common/enums/access_mode.hpp"
 #include "duckdb/transaction/transaction.hpp"
 #include "uc_mutex_protected.hpp"
 
