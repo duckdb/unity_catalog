@@ -75,7 +75,7 @@ name	VARCHAR
 #
 
 statement ok
-CREATE TABLE IF NOT EXISTS duck.cmt.{UC_TEST_NEW_TABLE} (id INTEGER, name VARCHAR);
+CREATE TABLE IF NOT EXISTS duck.cmt.{UC_TEST_NEW_TABLE} (ignored BOOLEAN);
 
 # A no-op, and the table is untouched
 query II
@@ -99,7 +99,7 @@ FROM duckdb_logs();
 statement error
 CREATE TABLE duck.cmt.{UC_TEST_NEW_TABLE} (id INTEGER, name VARCHAR);
 ----
-already exists
+Catalog Error: Table with name "{UC_TEST_NEW_TABLE}" already exists!
 
 # -----------------------------------------------------------------------------
 # Using it
