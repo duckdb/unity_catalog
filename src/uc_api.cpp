@@ -87,7 +87,7 @@ static unique_ptr<HTTPResponse> MakeRequestResp(ClientContext &ctx, const string
 	EnsureHttpfsExtension(db);
 	auto &http_util = HTTPUtil::Get(*db);
 	auto params = http_util.InitializeParameters(*db, url);
-	params->logger = ctx.logger;
+	params->logger = ctx.GetContext().GetLoggerPtr();
 
 	HTTPHeaders hdrs(*ctx.db);
 	AuthenticateViaBearerToken(hdrs, token);
@@ -147,7 +147,7 @@ static void CancelPlan(ClientContext &ctx, const string &scan_plan_endpoint, con
 		auto db = ctx.db;
 		auto &http_util = HTTPUtil::Get(*db);
 		auto params = http_util.InitializeParameters(*db, url);
-		params->logger = ctx.logger;
+		params->logger = ctx.GetContext().GetLoggerPtr();
 		HTTPHeaders hdrs(*ctx.db);
 		AuthenticateViaBearerToken(hdrs, token);
 		DeleteRequestInfo req(url, hdrs, *params);
