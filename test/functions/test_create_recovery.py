@@ -89,5 +89,8 @@ def test_otherwise_the_register_error_is_reported(tmp_path, load):
         result, _ = run(uc, f"CREATE TABLE unity.cmt.{TABLE} (id INTEGER);")
         assert result.returncode != 0
         # The register call's own error, not the lookup made after it
-        assert f"POST to '{uc.endpoint}/api/2.1/unity-catalog{REGISTER}'" in result.stderr, result.stderr
+        assert (
+            f"Request to '{uc.endpoint}/api/2.1/unity-catalog{REGISTER}' failed (HTTP 500)" in result.stderr
+        ), result.stderr
+        assert "registration blew up" in result.stderr, result.stderr
         assert "not found" not in result.stderr.lower(), result.stderr

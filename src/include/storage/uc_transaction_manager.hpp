@@ -18,9 +18,9 @@ class UCTransactionManager : public TransactionManager {
 public:
 	UCTransactionManager(AttachedDatabase &db_p, UnityCatalog &unity_catalog);
 
-	Transaction &StartTransaction(ClientContext &context) override;
+	Transaction &StartTransaction(Context &context, MetaTransaction &) override;
 	ErrorData CommitTransaction(ClientContext &context, Transaction &transaction) override;
-	void RollbackTransaction(Transaction &transaction) override;
+	void RollbackTransaction(ClientContext &context, Transaction &transaction) override;
 
 	void Checkpoint(ClientContext &context, bool force = false) override;
 

@@ -190,6 +190,40 @@ def test_timeout_cancel_issues_plan_delete():
         assert srv.count("DELETE") >= 1, [r["method"] for r in srv.requests]
 
 
+@pytest.mark.parametrize(
+    "cleanup_status,incomplete",
+    [(204, False), (404, False), (410, False), (500, False), (404, True)],
+)
+@pytest.mark.parametrize("interrupted,warnings_as_errors", [(False, True), (True, True), (False, False)])
+def test_cleanup_preserves_planning_error(cleanup_status, incomplete, interrupted, warnings_as_errors):
+    def script(method, path, requests):
+        if method == "POST":
+            return _resp("submitted", retry_after=0)
+        if method == "GET":
+            if interrupted:
+                return _resp("submitted")
+            return 400, {}, json.dumps({"message": "poll failed"})
+        headers = {"Content-Length": "1000"} if incomplete else {}
+        return cleanup_status, headers, None if cleanup_status == 204 else "{}"
+
+    settings = "SET GLOBAL http_retries=0; SET enable_logging=true;"
+    settings += f"SET warnings_as_errors={str(warnings_as_errors).lower()};"
+    if interrupted:
+        settings += "SET max_execution_time=1000;"
+    with MockPlanServer(script) as srv:
+        result = _run_plan_scan(srv.endpoint, pre=settings)
+        assert result.returncode != 0
+        assert srv.count("DELETE") == 1
+        if interrupted:
+            assert "INTERRUPT" in result.stderr, result.stderr
+            assert "Query exceeded maximum execution time" in result.stderr, result.stderr
+        else:
+            assert "poll failed" in result.stderr, result.stderr
+        output = result.stdout + result.stderr
+        expect_warning = not warnings_as_errors and (incomplete or cleanup_status == 500)
+        assert ("cleanup DELETE failed" in output) == expect_warning, output
+
+
 # -----------------------------------------------------------------------------
 # Request body: the filter JSON is wrapped into the plan request
 #

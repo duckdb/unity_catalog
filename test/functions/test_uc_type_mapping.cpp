@@ -6,6 +6,7 @@
 // (build with `--target unittest_cpp`, filter tag "[uc][types]").
 
 #include "catch.hpp"
+#include "test_exception_matcher.hpp"
 
 #include "uc_utils.hpp"
 
@@ -128,20 +129,22 @@ TEST_CASE("uc types: an interval name Spark cannot write throws", "[uc][types]")
 	     {"interval", "interval ", "interval year to second", "interval month to year", "interval second to day",
 	      "interval day to day", "interval days", "interval year to", "interval week"}) {
 		INFO(name);
-		CHECK_THROWS_AS(Map(name), NotImplementedException);
-		CHECK_THROWS_AS(MapJson(string("\"") + name + "\""), NotImplementedException);
+		CHECK_THROWS_MATCHES(Map(name), std::exception,
+		                     ExceptionMatches(ExceptionType::NOT_IMPLEMENTED, Catch::Contains("")));
+		CHECK_THROWS_MATCHES(MapJson(string("\"") + name + "\""), std::exception,
+		                     ExceptionMatches(ExceptionType::NOT_IMPLEMENTED, Catch::Contains("")));
 	}
 }
 
 TEST_CASE("uc types: unmapped or malformed type text throws", "[uc][types]") {
-	CHECK_THROWS_AS(Map(""), NotImplementedException);
-	CHECK_THROWS_AS(Map("interval"), NotImplementedException);
-	CHECK_THROWS_AS(Map("decimal(10"), NotImplementedException);
-	CHECK_THROWS_AS(Map("array<int"), NotImplementedException);
-	CHECK_THROWS_AS(Map("struct<a>"), NotImplementedException);
-	CHECK_THROWS_AS(Map("map<int>"), NotImplementedException);
-	CHECK_THROWS_AS(Map("array<nosuch>"), NotImplementedException);
+	CHECK_THROWS_WITH(Map(""), Catch::Contains("Tried to fallback to unknown type for ''"));
+	CHECK_THROWS_WITH(Map("interval"), Catch::Contains("Tried to fallback to unknown type for 'interval'"));
+	CHECK_THROWS_WITH(Map("decimal(10"), Catch::Contains("Tried to fallback to unknown type for 'decimal(10'"));
+	CHECK_THROWS_WITH(Map("array<int"), Catch::Contains("Tried to fallback to unknown type for 'array<int'"));
+	CHECK_THROWS_WITH(Map("struct<a>"), Catch::Contains("Invalid struct child type specifier: a"));
+	CHECK_THROWS_WITH(Map("map<int>"), Catch::Contains("Invalid map specification with 1 types"));
+	CHECK_THROWS_WITH(Map("array<nosuch>"), Catch::Contains("Tried to fallback to unknown type for 'nosuch'"));
 	// An empty child list must throw, not scan past the closing '>'.
-	CHECK_THROWS_AS(Map("struct<>"), NotImplementedException);
-	CHECK_THROWS_AS(Map("map<>"), NotImplementedException);
+	CHECK_THROWS_WITH(Map("struct<>"), Catch::Contains("Invalid struct child type specifier: "));
+	CHECK_THROWS_WITH(Map("map<>"), Catch::Contains("Tried to fallback to unknown type for ''"));
 }

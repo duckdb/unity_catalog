@@ -27,12 +27,14 @@ static CheckpointTableBindData ResolveTableName(ClientContext &context, const st
 	auto qname = QualifiedName::Parse(input);
 	auto &search_path = ClientData::Get(context).catalog_search_path->GetDefault();
 
+	// An absent part is an unset Identifier, whose name cannot be read: treat it as empty
+	auto name_of = [](const Identifier &identifier) {
+		return identifier.IsSet() ? identifier.GetIdentifierName() : string();
+	};
 	CheckpointTableBindData result;
-	result.catalog_name =
-	    qname.Catalog().empty() ? search_path.GetCatalog().GetIdentifierName() : qname.Catalog().GetIdentifierName();
-	result.schema_name =
-	    qname.Schema().empty() ? search_path.GetSchema().GetIdentifierName() : qname.Schema().GetIdentifierName();
-	result.table_name = qname.Name().GetIdentifierName();
+	result.catalog_name = qname.Catalog().empty() ? name_of(search_path.GetCatalog()) : name_of(qname.Catalog());
+	result.schema_name = qname.Schema().empty() ? name_of(search_path.GetSchema()) : name_of(qname.Schema());
+	result.table_name = name_of(qname.Name());
 
 	if (result.catalog_name.empty()) {
 		throw InvalidInputException(

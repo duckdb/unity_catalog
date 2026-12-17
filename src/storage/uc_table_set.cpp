@@ -541,7 +541,7 @@ void TableInformation::InternalAttach(ClientContext &context) {
 		}
 	}
 
-	AttachOptions options(info.options, AccessMode::READ_WRITE);
+	AttachOptions options(context.GetContext(), info.options, AccessMode::READ_WRITE);
 	options.access_mode = AccessMode::READ_WRITE;
 	options.db_type = "delta";
 
@@ -793,7 +793,7 @@ static bool IsEntryAlreadyExists(const CatalogException &e) {
 //! back is then that table's, not one this statement wrote.
 static UCAPICommittedTable WriteVersionZero(ClientContext &context, BoundCreateTableInfo &info, AttachInfo &attach_info,
                                             const string &table_name, const string &location, bool &wrote) {
-	AttachOptions attach_options(attach_info.options, AccessMode::READ_WRITE);
+	AttachOptions attach_options(context.GetContext(), attach_info.options, AccessMode::READ_WRITE);
 	attach_options.access_mode = AccessMode::READ_WRITE;
 	attach_options.db_type = "delta";
 
@@ -852,8 +852,7 @@ static void RegisterTable(ClientContext &context, UnityCatalog &uc_catalog, cons
 static string ExternalLocation(ClientContext &context, const ParsedExpression &option) {
 	auto binder = Binder::CreateBinder(context);
 	TableFunctionBinder option_binder(*binder, context, "CREATE TABLE", "Table option");
-	auto copy = option.Copy();
-	auto bound = option_binder.Bind(copy);
+	auto bound = option_binder.Bind(option);
 	auto value = ExpressionExecutor::EvaluateScalar(context, *bound, true);
 	if (value.IsNull()) {
 		throw BinderException("NULL is not a valid CREATE TABLE location");
@@ -1230,7 +1229,7 @@ private:
 //! transaction every time, never carried over from another. Throws what staging throws (a 409 as
 //! EntryAlreadyExists).
 static void GetOrStageManagedCreate(ClientContext &context, UnityCatalog &uc_catalog, UCManagedCreate &create) {
-	auto memo = context.registered_state->GetOrCreate<UCManagedStagingMemo>(UCManagedStagingMemo::KEY);
+	auto memo = context.GetContext().GetRegisteredState().GetOrCreate<UCManagedStagingMemo>(UCManagedStagingMemo::KEY);
 	auto key = to_string(uc_catalog.GetOid()) + "\n" + create.catalog_name + "." + create.schema_name + "." +
 	           create.table_name;
 	bool reused = false;
@@ -1409,7 +1408,7 @@ PhysicalOperator &UCTableSet::PlanCreateTableAs(ClientContext &context, Physical
 		// ends, at the location attached as CREATE attaches it; this catalog registers the table afterwards
 		attach_info = ExternalAttachInfo(create);
 	}
-	AttachOptions attach_options(attach_info.options, AccessMode::READ_WRITE);
+	AttachOptions attach_options(context.GetContext(), attach_info.options, AccessMode::READ_WRITE);
 	attach_options.access_mode = AccessMode::READ_WRITE;
 	attach_options.db_type = "delta";
 	auto &db_manager = DatabaseManager::Get(context);

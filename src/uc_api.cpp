@@ -87,7 +87,7 @@ static unique_ptr<HTTPResponse> MakeRequestResp(ClientContext &ctx, const string
 	EnsureHttpfsExtension(db);
 	auto &http_util = HTTPUtil::Get(*db);
 	auto params = http_util.InitializeParameters(*db, url);
-	params->logger = ctx.logger;
+	params->logger = ctx.GetContext().GetLoggerPtr();
 
 	HTTPHeaders hdrs(*ctx.db);
 	AuthenticateViaBearerToken(hdrs, token);
@@ -97,14 +97,17 @@ static unique_ptr<HTTPResponse> MakeRequestResp(ClientContext &ctx, const string
 	unique_ptr<HTTPResponse> resp;
 	if (body.empty()) {
 		GetRequestInfo req(url, hdrs, *params, nullptr, nullptr);
+		req.error_policy = HTTPErrorPolicy::RETURN_ERRORS;
 		resp = http_util.Request(req);
 	} else {
 		PostRequestInfo req(url, hdrs, *params, const_data_ptr_cast(body.data()), body.size());
+		req.error_policy = HTTPErrorPolicy::RETURN_ERRORS;
 		req.send_post_as_get_request = send_as_get;
 		resp = http_util.Request(req);
 	}
 
-	if (!resp->Success() && resp->status != tolerated) {
+	// A tolerated status does not make an incomplete response usable.
+	if (resp->HasRequestError() || (!resp->Success() && resp->status != tolerated)) {
 		throw IOException("Request to '%s' failed (HTTP %d): %s\nResponse body: %s", url,
 		                  static_cast<int>(resp->status), resp->GetError(),
 		                  resp->body.empty() ? "(empty)" : resp->body);
@@ -140,22 +143,32 @@ static void CancelPlan(ClientContext &ctx, const string &scan_plan_endpoint, con
 	if (plan_id.empty()) {
 		return;
 	}
-	UC_LOG_DEBUG(ctx, "api-irc.CancelPlan plan_id=%s", plan_id);
-	string url = scan_plan_endpoint + "/v1/catalogs/" + catalog_name + "/namespaces/" + schema_name + "/tables/" +
-	             table_name + "/plan/" + plan_id;
 	try {
+		UC_LOG_DEBUG(ctx, "api-irc.CancelPlan plan_id=%s", plan_id);
+		string url = scan_plan_endpoint + "/v1/catalogs/" + catalog_name + "/namespaces/" + schema_name + "/tables/" +
+		             table_name + "/plan/" + plan_id;
 		auto db = ctx.db;
 		auto &http_util = HTTPUtil::Get(*db);
 		auto params = http_util.InitializeParameters(*db, url);
-		params->logger = ctx.logger;
+		params->logger = ctx.GetContext().GetLoggerPtr();
 		HTTPHeaders hdrs(*ctx.db);
 		AuthenticateViaBearerToken(hdrs, token);
 		DeleteRequestInfo req(url, hdrs, *params);
-		http_util.Request(req);
+		req.error_policy = HTTPErrorPolicy::RETURN_ERRORS;
+		auto response = http_util.Request(req);
+		// A completed 404 or 410 means the plan is already gone.
+		if (response->HasRequestError() || (!response->Success() && response->status != HTTPStatusCode::NotFound_404 &&
+		                                    response->status != HTTPStatusCode::Gone_410)) {
+			throw IOException("HTTP %d: %s", static_cast<int>(response->status), response->GetError());
+		}
 	} catch (const std::exception &e) {
 		// Still best-effort (we don't rethrow), but a failed cleanup means a plan may leak
 		// server-side until it ages out — worth a WARNING so an operator can spot it.
-		UC_LOG_WARNING(ctx, "api-irc.CancelPlan plan_id=%s cleanup DELETE failed: %s", plan_id, e.what());
+		try {
+			UC_LOG_WARNING(ctx, "api-irc.CancelPlan plan_id=%s cleanup DELETE failed: %s", plan_id, e.what());
+		} catch (...) {
+			// Logging must not replace the planning error or interrupt.
+		}
 	} catch (...) {
 		// best-effort cleanup — swallow
 	}

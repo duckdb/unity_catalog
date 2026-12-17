@@ -115,7 +115,11 @@ jobs:
     env:
       DUCKTEST_UC_IMAGE: ghcr.io/benfleis/ducktest-unitycatalog:ci
     steps:
-      - uses: actions/checkout@v4 # test files + pyproject + scripts; binary comes from the artifact
+      # Test files + pyproject + scripts; the binary comes from the artifact. The duckdb submodule too:
+      # build/<kind>/test/unittest is a Python wrapper that runs duckdb's scripts/ci test runner.
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Download the test binary
         uses: actions/download-artifact@v4
@@ -160,6 +164,8 @@ jobs:
     environment: cloud
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # duckdb: the unittest wrapper runs its scripts/ci test runner
 
       - name: Download the test binary
         uses: actions/download-artifact@v4
