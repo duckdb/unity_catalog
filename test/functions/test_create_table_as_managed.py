@@ -120,7 +120,7 @@ UC_FEATURES = ["catalogManaged", "v2Checkpoint", "vacuumProtocolCheck", "deletio
 REGISTER = f"/api/2.1/unity-catalog/delta/v1/catalogs/{CATALOG}/schemas/{SCHEMA}/tables"
 STAGING = f"/api/2.1/unity-catalog/delta/v1/catalogs/{CATALOG}/schemas/{SCHEMA}/staging-tables"
 REGISTER_FAILED = {"error": {"message": "registration blew up", "type": "InternalError", "code": 500}}
-REGISTER_500 = "HTTP 500 for HTTP POST to"
+REGISTER_500 = "failed (HTTP 500)"
 
 
 def _conflict(name):
@@ -562,5 +562,5 @@ def test_an_unconfirmed_registration_warns_with_the_staged_location_and_id(tmp_p
             f"CreateTable {CATALOG}.{SCHEMA}.w could not confirm registration; version 0 kept at file://{location} "
             f"(staged table id {id_}): "
         ), message
-        # The error's message, not its JSON form
-        assert REGISTER_500 in message and not message.rstrip().endswith("}"), message
+        # The error's message, not its JSON form (the message itself ends with the response body)
+        assert REGISTER_500 in message and '"exception_message"' not in message, message
