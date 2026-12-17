@@ -119,7 +119,8 @@ static TableFunction BuildDeltaScan(ClientContext &context, TableInformation &ta
 // The optimizer runs this only to capture the predicate; the scan plan itself happens in
 // init_global, so a query that never reaches filter pushdown still scans correctly (it just gets
 // no server-side pruning).
-static void UCScanPlanPushdownFilter(ClientContext &context, LogicalGet &get, optional_ptr<const FunctionData> bind_data_p,
+static void UCScanPlanPushdownFilter(ClientContext &context, LogicalGet &get,
+                                     optional_ptr<const FunctionData> bind_data_p,
                                      vector<unique_ptr<Expression>> &filters) {
 	auto &bd = get.bind_data.write().Cast<UCScanPlanBindData>();
 	if (filters.empty()) {

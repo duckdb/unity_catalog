@@ -6,6 +6,7 @@
 // (build with `--target unittest_cpp`, filter tag "[uc][types]").
 
 #include "catch.hpp"
+#include "test_exception_matcher.hpp"
 
 #include "uc_utils.hpp"
 
@@ -128,8 +129,10 @@ TEST_CASE("uc types: an interval name Spark cannot write throws", "[uc][types]")
 	     {"interval", "interval ", "interval year to second", "interval month to year", "interval second to day",
 	      "interval day to day", "interval days", "interval year to", "interval week"}) {
 		INFO(name);
-		CHECK_THROWS_AS(Map(name), NotImplementedException);
-		CHECK_THROWS_AS(MapJson(string("\"") + name + "\""), NotImplementedException);
+		CHECK_THROWS_MATCHES(Map(name), std::exception,
+		                     ExceptionMatches(ExceptionType::NOT_IMPLEMENTED, Catch::Contains("")));
+		CHECK_THROWS_MATCHES(MapJson(string("\"") + name + "\""), std::exception,
+		                     ExceptionMatches(ExceptionType::NOT_IMPLEMENTED, Catch::Contains("")));
 	}
 }
 

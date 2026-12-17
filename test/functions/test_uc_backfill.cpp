@@ -10,6 +10,7 @@
 
 #include "duckdb.hpp"
 #include "duckdb/common/file_system.hpp"
+#include "test_exception_matcher.hpp"
 #include "test_helpers.hpp"
 
 #include <cerrno>
@@ -92,7 +93,7 @@ struct MockStorage {
 
 class MockFileHandle : public FileHandle {
 public:
-	MockFileHandle(FileSystem &fs, const string &path, FileOpenFlags flags, MockStorage &storage_p)
+	MockFileHandle(BaseFileSystem &fs, const string &path, FileOpenFlags flags, MockStorage &storage_p)
 	    : FileHandle(fs, path, flags), storage(storage_p) {
 	}
 
@@ -121,7 +122,7 @@ public:
 	bool closed = false;
 };
 
-class MockFileSystem : public FileSystem {
+class MockFileSystem : public BaseFileSystem {
 public:
 	explicit MockFileSystem(MockStorage &storage_p) : storage(storage_p) {
 	}
@@ -134,8 +135,7 @@ public:
 		return StringUtil::StartsWith(fpath, "mockfs://");
 	}
 
-	unique_ptr<FileHandle> OpenFile(const string &path, FileOpenFlags flags,
-	                                optional_ptr<FileOpener> opener = nullptr) override {
+	unique_ptr<FileHandle> OpenFile(Context &, const string &path, FileOpenFlags flags) override {
 		auto exists = storage.files.count(path) > 0;
 		if (flags.OpenForReading()) {
 			if (!exists) {
@@ -214,7 +214,8 @@ TEST_CASE("Backfill on local disk: copies a missing commit, skips the same commi
 	fs.TryRemoveFile(dst);
 
 	// A missing source throws and leaves no dst
-	REQUIRE_THROWS_AS(CopyStagedCommitToDeltaLog(ctx.Get(), src, dst), IOException);
+	REQUIRE_THROWS_MATCHES(CopyStagedCommitToDeltaLog(ctx.Get(), src, dst), std::exception,
+	                       ExceptionMatches(ExceptionType::IO, Catch::Contains("")));
 	REQUIRE_FALSE(fs.FileExists(dst));
 
 	WriteLocalFile(fs, src, COMMIT_JSON);
@@ -233,7 +234,8 @@ TEST_CASE("Backfill on local disk: copies a missing commit, skips the same commi
 		fs.RemoveFile(dst);
 		WriteLocalFile(fs, dst, existing);
 		// The message depends on the platform's "exists" error (see the mock cases below)
-		REQUIRE_THROWS_AS(CopyStagedCommitToDeltaLog(ctx.Get(), src, dst), IOException);
+		REQUIRE_THROWS_MATCHES(CopyStagedCommitToDeltaLog(ctx.Get(), src, dst), std::exception,
+		                       ExceptionMatches(ExceptionType::IO, Catch::Contains("")));
 		REQUIRE(ReadFile(fs, dst) == existing);
 	}
 }
