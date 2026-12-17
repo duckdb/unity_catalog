@@ -10,7 +10,7 @@ UCTransactionManager::UCTransactionManager(AttachedDatabase &db_p, UnityCatalog 
     : TransactionManager(db_p), unity_catalog(unity_catalog) {
 }
 
-Transaction &UCTransactionManager::StartTransaction(ClientContext &context) {
+Transaction &UCTransactionManager::StartTransaction(Context &context, MetaTransaction &) {
 	auto transaction = make_uniq<UCTransaction>(unity_catalog, *this, context);
 	transaction->Start();
 	auto &result = *transaction;
@@ -27,7 +27,7 @@ ErrorData UCTransactionManager::CommitTransaction(ClientContext &context, Transa
 	return ErrorData();
 }
 
-void UCTransactionManager::RollbackTransaction(Transaction &transaction) {
+void UCTransactionManager::RollbackTransaction(ClientContext &context, Transaction &transaction) {
 	auto &uc_transaction = transaction.Cast<UCTransaction>();
 	uc_transaction.Rollback();
 	lock_guard<mutex> l(transaction_lock);
