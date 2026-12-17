@@ -35,6 +35,7 @@ private:
 	void AddFileScanTask(const UCScanPlanFileScanTask &task, const vector<UCScanDeleteFile> &all_delete_files) const;
 
 private:
+	ClientContext &client_context;
 	mutable vector<string> remaining_tokens;
 	//! Parallel to expanded_files (LazyMultiFileList); file_deletes[i] is expanded_files[i]'s deletes.
 	mutable vector<vector<UCScanDeleteFile>> file_deletes;
